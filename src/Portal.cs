@@ -155,7 +155,7 @@ namespace LibraryBooking
         {
             this.cancel = cancel;
             school = Wire.Client(true);
-            school.DefaultRequestHeaders.UserAgent.ParseAdd("LibraryBooking/1.0");
+            school.DefaultRequestHeaders.UserAgent.ParseAdd("LibraryBooking/1.1");
         }
 
         public static Uri SchoolUri(string path)

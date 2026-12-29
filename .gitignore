@@ -2,6 +2,8 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/docs/
+!/docs/daily.png
 !/LICENSE
 !/build.cmd
 !/src/

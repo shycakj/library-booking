@@ -57,11 +57,120 @@ namespace LibraryBooking
             return Booking.Run(f, Day, p, CancellationToken.None).GetAwaiter().GetResult();
         }
 
+        static void DesktopChecks()
+        {
+            var now = Day.AddSeconds(20);
+            var calls = new List<DateTime>();
+            string details = null;
+            bool approved = false;
+            Plan used = null;
+            using (var app = new Desktop(() => now, text => { details = text; return approved; },
+                (target, plan, token) => {
+                    calls.Add(target);
+                    used = plan;
+                    return Task.FromResult("offline");
+                }))
+            {
+                app.ShowInTaskbar = false;
+                app.StartPosition = FormStartPosition.Manual;
+                app.Location = new System.Drawing.Point(-4000, -4000);
+                app.Opacity = 0;
+                app.Show();
+                Func<string, Control> find = name => app.Controls.Find(name, true).Single();
+                Action<string> press = name => ((Button)find(name)).PerformClick();
+                Action tick = () => app.Tick().GetAwaiter().GetResult();
+                Check(((CheckBox)find("preview")).Checked, "preview default");
+                Check(find("day2").Visible && !find("loginTime").Visible, "only single controls");
+                Check(!find("account").Visible && !find("endpoint").Visible, "settings separate");
+                press("start");
+                Check(find("account").Visible && calls.Count == 0, "missing account opens settings");
+                Check(new[] { "password", "apiKey" }.All(n => ((TextBox)find(n)).UseSystemPasswordChar
+                    && find(n).Text == ""), "masked blank credentials");
+                find("account").Text = "demo";
+                find("password").Text = "test-password";
+                find("apiKey").Text = "test-key";
+                find("model").Text = "test-model";
+                press("back");
+                find("rooms").Text = "N202, N201";
+                press("daily");
+                var time = (DateTimePicker)find("loginTime");
+                Check(time.Visible && !find("day2").Visible && time.Value.TimeOfDay == TimeSpan.FromMinutes(1),
+                    "default login 00:01");
+                Check(find("start").Text == "启用每日查询", "daily preview label");
+                time.Value = Day.AddHours(7).AddMinutes(15);
+                Check(find("schedule").Text.Contains("07:15"), "custom time reflected immediately");
+                press("start");
+                Check(calls.Count == 0 && time.Enabled && details.Contains("07:15")
+                    && !details.Contains("test-key") && !details.Contains("test-password"), "cancel before login");
+                approved = true;
+                press("start");
+                Check(!time.Enabled && find("stop").Visible && calls.Count == 0, "no early login");
+                Check(find("schedule").Enabled && find("adjust").Visible && ((TextBox)find("rooms")).ReadOnly,
+                    "readable schedule and locked room order");
+                press("adjust");
+                Check(time.Enabled && find("password").Text == "test-password" && find("apiKey").Text == "test-key",
+                    "pause without clearing credentials");
+                time.Value = Day.AddHours(7).AddMinutes(16);
+                press("start");
+                now = Day.AddHours(7).AddMinutes(15);
+                tick();
+                Check(calls.Count == 0, "old schedule disarmed");
+                now = Day.AddHours(7).AddMinutes(16).AddMilliseconds(-1);
+                tick();
+                Check(calls.Count == 0, "no pre-login at boundary");
+                now = now.AddMilliseconds(1);
+                tick(); tick();
+                Check(calls.SequenceEqual(new[]{ Day.AddDays(2) }) && used.Preview, "one run at selected minute");
+                now = now.AddDays(1).AddSeconds(10);
+                tick();
+                Check(calls.Count == 2 && calls.Last() == Day.AddDays(3), "next day same clock");
+                now = now.AddDays(2).Date.AddMinutes(1);
+                tick();
+                Check(calls.Count == 2, "no replay of missed date");
+                now = now.Date.AddHours(7).AddMinutes(16);
+                tick();
+                Check(calls.Count == 3 && calls.Last() == now.Date.AddDays(2), "resume on current date");
+                now = now.AddDays(2).AddHours(3);
+                tick(); tick();
+                Check(calls.Count == 4 && calls.Last() == now.Date.AddDays(2), "late wake uses today once");
+                press("stop");
+                Check(find("password").Text == "" && find("apiKey").Text == "" && find("account").Text == "",
+                    "stop clears credentials");
+                now = now.AddDays(1);
+                tick();
+                Check(calls.Count == 4 && time.Enabled, "stop removes schedule");
+                press("once");
+                now = now.Date.AddHours(19);
+                tick();
+                ((RadioButton)find("day0")).Checked = true;
+                Check(!find("start").Enabled && !find("slot5").Enabled, "unavailable day");
+                ((RadioButton)find("day1")).Checked = true;
+                Check(find("start").Enabled && find("slot5").Enabled, "next day restored");
+                press("openSettings");
+                find("account").Text = "demo";
+                find("password").Text = "test-password";
+                press("back");
+                ((RadioButton)find("slot3")).Checked = true;
+                ((CheckBox)find("preview")).Checked = false;
+                press("start");
+                Check(calls.Count == 5 && calls.Last() == now.Date.AddDays(1) && !used.Preview
+                    && !used.Daily && used.Slot(calls.Last()) == Plan.Slots[3], "selected single booking");
+                app.Close();
+            }
+        }
+
         [STAThread]
         public static int Main()
         {
             Check(Plan.Target(new DateTime(2029,12,31)) == new DateTime(2030,1,2), "new year");
-            Check(Plan.NextRun(Day.AddHours(23)) == Day.AddDays(1), "next midnight");
+            Check(Plan.NextRun(Day.AddHours(23), TimeSpan.Zero) == Day.AddDays(1), "next midnight");
+            Check(Plan.NextRun(Day, Plan.DefaultLogin) == Day.AddMinutes(1), "00:01 today");
+            Check(Plan.NextRun(Day.AddMinutes(1), Plan.DefaultLogin) == Day.AddDays(1).AddMinutes(1),
+                "already reached login time");
+            Check(Plan.NextRun(new DateTime(2029,12,31,23,30,0), Plan.DefaultLogin) ==
+                new DateTime(2030,1,1,0,1,0), "year boundary");
+            Block(() => Plan.NextRun(Day,TimeSpan.FromDays(1)), "invalid hour");
+            Block(() => Plan.NextRun(Day,TimeSpan.FromSeconds(1)), "sub-minute setting");
             Check(Real.Slot(Day) == "11:00-13:00", "weekday");
             Check(Real.Slot(Day.AddDays(-1)) == "09:00-11:00", "weekend");
             Block(() => Real.CheckDate(Day.AddDays(3),Day), "unreleased");
@@ -133,14 +242,7 @@ namespace LibraryBooking
             catch (OperationCanceledException) { }
             Check(stopped.Sends == 0, "stop before write");
             Application.EnableVisualStyles();
-            using (var app = new Desktop())
-            {
-                var panel = app.Controls.OfType<Panel>().Single();
-                Check(panel.Controls.OfType<CheckBox>().Single(c => c.Text.Contains("仅查询")).Checked, "preview by default");
-                Check(panel.Controls.OfType<TextBox>().Count(c => c.UseSystemPasswordChar && c.Text.Length == 0) == 2,
-                    "masked and blank keys");
-                Check(app.Controls.OfType<Button>().Count() == 2, "desktop actions");
-            }
+            DesktopChecks();
             Console.WriteLine("PASS {0} offline checks", count);
             return 0;
         }

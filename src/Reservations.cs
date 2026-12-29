@@ -37,7 +37,21 @@ namespace LibraryBooking
         }
 
         public static DateTime Now { get { return DateTime.UtcNow.AddHours(8); } }
-        public static DateTime NextRun(DateTime local) { return local.Date.AddDays(1); }
+        public static readonly TimeSpan DefaultLogin = new TimeSpan(0, 1, 0);
+
+        public static DateTime NextRun(DateTime local, TimeSpan login)
+        {
+            if (login < TimeSpan.Zero || login >= TimeSpan.FromDays(1) ||
+                login.Ticks % TimeSpan.TicksPerMinute != 0)
+                throw new Notice("请选择 00:00 至 23:59 之间的登录时间。");
+            DateTime today = local.Date.Add(login);
+            return today > local ? today : today.AddDays(1);
+        }
+
+        public static bool IsDue(DateTime local, DateTime next)
+        {
+            return local.Date == next.Date && local >= next;
+        }
         public static DateTime Target(DateTime release) { return release.Date.AddDays(2); }
         public string Slot(DateTime day)
         {
