@@ -21,7 +21,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Compile and test without accounts
@@ -51,8 +51,13 @@ jobs:
           pathlib.Path("scan").mkdir()
           pathlib.Path("scan/library-booking.exe").write_bytes(data)
           PY
-      - name: Scan with the bundled ClamAV database without a network connection
+      - name: Update ClamAV definitions without mounting the program
         run: |
           set -eu
           docker pull clamav/clamav:stable
-          docker run --rm --network none --entrypoint clamscan -v "$PWD/scan:/scan:ro" clamav/clamav:stable /scan/library-booking.exe
+          docker volume create definitions
+          docker run --rm --entrypoint freshclam -v definitions:/var/lib/clamav clamav/clamav:stable --stdout
+      - name: Scan the verified file offline with the refreshed definitions
+        run: |
+          set -eu
+          docker run --rm --network none --entrypoint clamscan -v definitions:/var/lib/clamav:ro -v "$PWD/scan:/scan:ro" clamav/clamav:stable /scan/library-booking.exe
