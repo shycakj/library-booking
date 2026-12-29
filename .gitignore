@@ -1,0 +1,15 @@
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/LICENSE
+!/build.cmd
+!/src/
+!/src/Desktop.cs
+!/src/Portal.cs
+!/src/Reservations.cs
+!/tests/
+!/tests/Tests.cs
+!/.github/
+!/.github/workflows/
+!/.github/workflows/check.yml

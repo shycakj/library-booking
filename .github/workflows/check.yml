@@ -1,0 +1,53 @@
+name: Verify desktop app
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      asset_id:
+        description: Numeric GitHub release asset ID for this repository
+        required: true
+        type: string
+      sha256:
+        description: Expected SHA-256 of library-booking.exe
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and test without accounts
+        shell: cmd
+        run: build.cmd test
+
+  scan:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Fetch only the specified release asset and check the digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ inputs.asset_id }}
+          SHA: ${{ inputs.sha256 }}
+        run: |
+          set -eu
+          [[ "$ASSET" =~ ^[0-9]+$ ]]
+          [[ "$SHA" =~ ^[0-9a-fA-F]{64}$ ]]
+          mkdir scan
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" > scan/library-booking.exe
+          echo "$SHA  scan/library-booking.exe" | sha256sum -c -
+          sha256sum scan/library-booking.exe
+      - name: Scan with the bundled ClamAV database without a network connection
+        run: |
+          set -eu
+          docker pull clamav/clamav:stable
+          docker run --rm --network none --entrypoint clamscan -v "$PWD/scan:/scan:ro" clamav/clamav:stable /scan/library-booking.exe
