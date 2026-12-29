@@ -4,8 +4,8 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      asset_id:
-        description: Numeric GitHub release asset ID for this repository
+      binary:
+        description: Base64 of gzip-compressed public library-booking.exe (no secrets)
         required: true
         type: string
       sha256:
@@ -30,22 +30,27 @@ jobs:
 
   scan:
     if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: none
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - name: Fetch only the specified release asset and check the digest
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ASSET: ${{ inputs.asset_id }}
-          SHA: ${{ inputs.sha256 }}
+      - name: Decode public build and validate its digest without a repository token
         run: |
           set -eu
-          [[ "$ASSET" =~ ^[0-9]+$ ]]
-          [[ "$SHA" =~ ^[0-9a-fA-F]{64}$ ]]
-          mkdir scan
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET" > scan/library-booking.exe
-          echo "$SHA  scan/library-booking.exe" | sha256sum -c -
-          sha256sum scan/library-booking.exe
+          python3 - <<'PY'
+          import base64, gzip, hashlib, io, json, os, pathlib
+          args = json.loads(pathlib.Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["inputs"]
+          blob = base64.b64decode(args["binary"], validate=True)
+          with gzip.GzipFile(fileobj=io.BytesIO(blob)) as archive:
+              data = archive.read(1048577)
+          digest = hashlib.sha256(data).hexdigest()
+          if len(data) > 1048576 or data[:2] != b"MZ" or digest != args["sha256"]:
+              raise SystemExit("Invalid Windows binary or digest")
+          print("Verified SHA-256", digest)
+          pathlib.Path("scan").mkdir()
+          pathlib.Path("scan/library-booking.exe").write_bytes(data)
+          PY
       - name: Scan with the bundled ClamAV database without a network connection
         run: |
           set -eu
